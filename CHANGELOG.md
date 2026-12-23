@@ -3,6 +3,14 @@
 Versions match `custom_components/openai_compatible/manifest.json` and the `v*` release
 tags. Earlier releases are described on their GitHub release pages.
 
+## 0.2.4 — unreleased
+
+### Fixed
+
+- A function tool call whose arguments arrive as an empty string (some OpenAI-compatible
+  backends stream this for tools without parameters) no longer fails the conversation
+  with `JSONDecodeError`; the arguments are treated as an empty object.
+
 ## 0.2.3 — 2026-11-25
 
 ### Fixed

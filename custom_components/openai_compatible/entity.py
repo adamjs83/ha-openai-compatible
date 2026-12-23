@@ -435,7 +435,7 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                     llm.ToolInput(
                         id=current_tool_call.call_id,
                         tool_name=current_tool_call.name,
-                        tool_args=json.loads(current_tool_call.arguments),
+                        tool_args=json.loads(current_tool_call.arguments or "{}"),
                     )
                 ]
             }

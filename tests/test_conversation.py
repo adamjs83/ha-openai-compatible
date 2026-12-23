@@ -24,6 +24,7 @@ from custom_components.openai_compatible.const import (
     CONF_TEMPERATURE,
     CONF_TOP_P,
 )
+from custom_components.openai_compatible.entity import _transform_stream
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent
@@ -230,22 +231,35 @@ async def test_conversation_agent(
     assert agent.supported_languages == "*"
 
 
+async def test_function_call_empty_arguments() -> None:
+    """Test that an empty arguments string is treated as an empty object."""
+    events = create_function_tool_call_item(
+        id="fc_1",
+        arguments=[],
+        call_id="call_call_1",
+        name="test_tool",
+        output_index=0,
+    )
+
+    async def _stream():
+        for event in events:
+            yield event
+
+    content = [chunk async for chunk in _transform_stream(None, _stream())]
+    tool_calls = [
+        tool_call
+        for chunk in content
+        if "tool_calls" in chunk
+        for tool_call in chunk["tool_calls"]
+    ]
+    assert len(tool_calls) == 1
+    assert tool_calls[0].tool_name == "test_tool"
+    assert tool_calls[0].tool_args == {}
+
+
 @pytest.mark.parametrize(
     ("description", "messages"),
     [
-        (
-            "Test function call started with missing arguments",
-            (
-                *create_function_tool_call_item(
-                    id="fc_1",
-                    arguments=[],
-                    call_id="call_call_1",
-                    name="test_tool",
-                    output_index=0,
-                ),
-                *create_message_item(id="msg_A", text="Cool", output_index=1),
-            ),
-        ),
         (
             "Test invalid JSON",
             (
