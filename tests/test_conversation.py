@@ -7,7 +7,7 @@ from openai import AuthenticationError, RateLimitError
 from openai.types.responses import (
     ResponseError,
     ResponseErrorEvent,
-    ResponseStreamEvent,
+    ResponseFunctionCallArgumentsDoneEvent,
 )
 from openai.types.responses.response import IncompleteDetails
 import pytest
@@ -16,6 +16,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
+from homeassistant.const import CONF_LLM_HASS_API
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers import intent
+from homeassistant.setup import async_setup_component
+
 from custom_components.openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_PRO_MODE,
@@ -24,10 +29,6 @@ from custom_components.openai_compatible.const import (
     CONF_TEMPERATURE,
     CONF_TOP_P,
 )
-from homeassistant.const import CONF_LLM_HASS_API
-from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import intent
-from homeassistant.setup import async_setup_component
 
 from . import (
     create_function_tool_call_item,
@@ -230,47 +231,119 @@ async def test_conversation_agent(
     assert agent.supported_languages == "*"
 
 
+def _forwarded_function_call_arguments(mock_create_stream: AsyncMock) -> str:
+    """Return the function-call arguments sent on the follow-up model request."""
+    follow_up_input = mock_create_stream.call_args_list[1].kwargs["input"]
+    function_calls = [
+        item for item in follow_up_input if item.get("type") == "function_call"
+    ]
+    assert len(function_calls) == 1
+    return function_calls[0]["arguments"]
+
+
 @pytest.mark.parametrize(
-    ("description", "messages"),
+    "arguments",
     [
-        (
-            "Test function call started with missing arguments",
-            (
-                *create_function_tool_call_item(
-                    id="fc_1",
-                    arguments=[],
-                    call_id="call_call_1",
-                    name="test_tool",
-                    output_index=0,
-                ),
-                *create_message_item(id="msg_A", text="Cool", output_index=1),
-            ),
-        ),
-        (
-            "Test invalid JSON",
-            (
-                *create_function_tool_call_item(
-                    id="fc_1",
-                    arguments=['{"para'],
-                    call_id="call_call_1",
-                    name="test_tool",
-                    output_index=0,
-                ),
-                *create_message_item(id="msg_A", text="Cool", output_index=1),
-            ),
-        ),
+        pytest.param([], id="no-argument-deltas"),
+        pytest.param("", id="empty-string"),
+        pytest.param("   ", id="whitespace-only"),
     ],
 )
+async def test_function_call_empty_arguments(
+    hass: HomeAssistant,
+    mock_config_entry_with_assist: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+    arguments: str | list[str],
+) -> None:
+    """Test that empty or whitespace-only arguments are treated as an empty object."""
+    mock_create_stream.return_value = [
+        create_function_tool_call_item(
+            id="fc_1",
+            arguments=arguments,
+            call_id="call_call_1",
+            name="test_tool",
+            output_index=0,
+        ),
+        create_message_item(id="msg_A", text="Cool", output_index=0),
+    ]
+
+    result = await conversation.async_converse(
+        hass,
+        "Please call the test function",
+        "mock-conversation-id",
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE, (
+        result
+    )
+    assert result.response.speech["plain"]["speech"] == "Cool", result.response.speech
+    assert mock_create_stream.call_count == 2
+    assert _forwarded_function_call_arguments(mock_create_stream) == "{}"
+
+
+async def test_function_call_arguments_from_done_event(
+    hass: HomeAssistant,
+    mock_config_entry_with_assist: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Test that done-event arguments are used when no deltas were streamed."""
+    events = create_function_tool_call_item(
+        id="fc_1",
+        arguments=[],
+        call_id="call_call_1",
+        name="test_tool",
+        output_index=0,
+    )
+    for event in events:
+        if isinstance(event, ResponseFunctionCallArgumentsDoneEvent):
+            event.arguments = '{"name":"kitchen"}'
+
+    mock_create_stream.return_value = [
+        events,
+        create_message_item(id="msg_A", text="Cool", output_index=0),
+    ]
+
+    result = await conversation.async_converse(
+        hass,
+        "Please call the test function",
+        "mock-conversation-id",
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE, (
+        result
+    )
+    assert result.response.speech["plain"]["speech"] == "Cool", result.response.speech
+    assert mock_create_stream.call_count == 2
+    assert (
+        _forwarded_function_call_arguments(mock_create_stream) == '{"name":"kitchen"}'
+    )
+
+
 async def test_function_call_invalid(
     hass: HomeAssistant,
     mock_config_entry_with_assist: MockConfigEntry,
     mock_init_component,
     mock_create_stream: AsyncMock,
-    description: str,
-    messages: tuple[ResponseStreamEvent],
 ) -> None:
     """Test function call containing invalid data."""
-    mock_create_stream.return_value = [messages]
+    mock_create_stream.return_value = [
+        (
+            *create_function_tool_call_item(
+                id="fc_1",
+                arguments=['{"para'],
+                call_id="call_call_1",
+                name="test_tool",
+                output_index=0,
+            ),
+            *create_message_item(id="msg_A", text="Cool", output_index=1),
+        )
+    ]
 
     with pytest.raises(ValueError):
         await conversation.async_converse(
