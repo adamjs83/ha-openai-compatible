@@ -430,12 +430,18 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
             current_tool_call.arguments += event.delta
         elif isinstance(event, ResponseFunctionCallArgumentsDoneEvent):
             current_tool_call.status = "completed"
+            # Prefer streamed deltas. Some backends omit them and only fill the
+            # done event, whose arguments field is a required string in the SDK.
+            # Empty or whitespace-only values mean a tool call with no parameters.
+            arguments = current_tool_call.arguments
+            if not arguments.strip():
+                arguments = event.arguments
             yield {
                 "tool_calls": [
                     llm.ToolInput(
                         id=current_tool_call.call_id,
                         tool_name=current_tool_call.name,
-                        tool_args=json.loads(current_tool_call.arguments or "{}"),
+                        tool_args=json.loads(arguments if arguments.strip() else "{}"),
                     )
                 ]
             }

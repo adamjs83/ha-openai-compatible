@@ -7,9 +7,10 @@ tags. Earlier releases are described on their GitHub release pages.
 
 ### Fixed
 
-- A function tool call whose arguments arrive as an empty string (some OpenAI-compatible
-  backends stream this for tools without parameters) no longer fails the conversation
-  with `JSONDecodeError`; the arguments are treated as an empty object.
+- A function tool call whose arguments arrive as an empty or whitespace-only string
+  (some OpenAI-compatible backends stream this for tools without parameters) no longer
+  fails the conversation with `JSONDecodeError`; the arguments are treated as an empty
+  object. If argument deltas were omitted, the done event's arguments are used.
 
 ## 0.2.3 — 2026-11-25
 
